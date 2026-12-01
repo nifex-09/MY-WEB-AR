@@ -10,6 +10,9 @@ export default defineConfig({
           if (id.includes('node_modules/three')) {
             return 'three';
           }
+          if (id.includes('node_modules/@mediapipe/tasks-vision')) {
+            return 'mediapipe';
+          }
           if (id.includes('node_modules/mind-ar')) {
             return 'mindar';
           }
