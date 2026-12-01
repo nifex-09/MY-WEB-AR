@@ -3,11 +3,29 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>WEB AR</title>
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <title>WEB AR — Image Tracking</title>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="ar-container"></div>
+
+    <div id="start-overlay" class="overlay">
+      <div class="card">
+        <h1>WEB AR</h1>
+        <p>Point your camera at the target image to reveal the 3D scene.</p>
+        <button id="start-btn" class="btn primary">Start AR</button>
+        <p id="error-msg" class="error hidden"></p>
+      </div>
+    </div>
+
+    <div id="hud" class="hud hidden">
+      <div id="status-pill" class="pill">Scanning for target…</div>
+      <button id="switch-camera-btn" class="btn secondary">Switch Camera</button>
+    </div>
+
     <script type="module" src="/main.js"></script>
   </body>
 </html>
