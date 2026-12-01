@@ -40,6 +40,13 @@ function syncModeButtons(mode) {
   modeDescription.textContent = MODE_COPY[mode].description;
 }
 
+function revealHUD(initialStatusText) {
+  statusPill.classList.remove('found');
+  statusPill.textContent = initialStatusText;
+  startOverlay.classList.add('hidden');
+  hud.classList.remove('hidden');
+}
+
 async function startMode(mode) {
   if (isBusy) return;
   isBusy = true;
@@ -47,11 +54,12 @@ async function startMode(mode) {
   currentMode = mode;
   syncModeButtons(mode);
   errorMsg.classList.add('hidden');
+
   const loadingText =
-    mode === 'palm' ? 'Loading palm tracker…' : 'Loading image tracker…';
+    mode === 'palm' ? 'Starting camera…' : 'Loading image tracker…';
   startBtn.disabled = true;
   startBtn.textContent = loadingText;
-  setStatus(false);
+  statusPill.classList.remove('found');
   statusPill.textContent = loadingText;
 
   if (activeController) {
@@ -60,23 +68,32 @@ async function startMode(mode) {
   }
 
   try {
-    const callbacks = {
-      container,
-      onTargetFound: () => setStatus(true),
-      onTargetLost: () => setStatus(false),
-    };
-
     if (mode === 'palm') {
       const { launchPalmTracking } = await import('./src/palm-tracking.js');
-      activeController = await launchPalmTracking(callbacks);
+      activeController = await launchPalmTracking({
+        container,
+        onCameraReady: () => revealHUD('Loading palm model…'),
+        onModelReady: () => {
+          if (currentMode === 'palm') setStatus(false);
+        },
+        onModelError: () => {
+          if (currentMode === 'palm') {
+            statusPill.classList.remove('found');
+            statusPill.textContent = 'Palm model failed to load';
+          }
+        },
+        onTargetFound: () => setStatus(true),
+        onTargetLost: () => setStatus(false),
+      });
     } else {
       const { launchImageTracking } = await import('./src/image-tracking.js');
-      activeController = await launchImageTracking(callbacks);
+      activeController = await launchImageTracking({
+        container,
+        onTargetFound: () => setStatus(true),
+        onTargetLost: () => setStatus(false),
+      });
+      revealHUD(MODE_COPY.image.scanning);
     }
-
-    setStatus(false);
-    startOverlay.classList.add('hidden');
-    hud.classList.remove('hidden');
   } catch (err) {
     console.error(`Failed to start ${mode} tracking:`, err);
     errorMsg.textContent =

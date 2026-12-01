@@ -10,15 +10,60 @@ const HAND_MODEL_URL =
 const FOV_DEG = 45;
 const TAN_HALF_FOV = Math.tan((FOV_DEG * Math.PI) / 360);
 
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} timed out`)), ms)
+    ),
+  ]);
+}
+
+async function createHandLandmarker() {
+  const vision = await FilesetResolver.forVisionTasks(WASM_BASE_URL);
+  const baseConfig = {
+    runningMode: 'VIDEO',
+    numHands: 1,
+    minHandDetectionConfidence: 0.5,
+    minHandPresenceConfidence: 0.5,
+    minTrackingConfidence: 0.5,
+  };
+
+  try {
+    return await withTimeout(
+      HandLandmarker.createFromOptions(vision, {
+        ...baseConfig,
+        baseOptions: { modelAssetPath: HAND_MODEL_URL, delegate: 'GPU' },
+      }),
+      12000,
+      'GPU HandLandmarker'
+    );
+  } catch (gpuErr) {
+    console.warn('Falling back to CPU HandLandmarker:', gpuErr);
+    return HandLandmarker.createFromOptions(vision, {
+      ...baseConfig,
+      baseOptions: { modelAssetPath: HAND_MODEL_URL, delegate: 'CPU' },
+    });
+  }
+}
+
 /**
  * Starts real-time palm/hand tracking using MediaPipe HandLandmarker + Three.js.
- * Anchors the 3D object to the center of the detected palm.
+ * Opens the camera immediately on user tap, then loads the hand model in the background.
  */
-export async function launchPalmTracking({ container, onTargetFound, onTargetLost }) {
+export async function launchPalmTracking({
+  container,
+  onCameraReady,
+  onModelReady,
+  onModelError,
+  onTargetFound,
+  onTargetLost,
+}) {
   let active = true;
   let facingMode = 'environment';
   let stream = null;
   let rafId = 0;
+  let handLandmarker = null;
   let handDetected = false;
   let lastVideoTime = -1;
 
@@ -103,41 +148,27 @@ export async function launchPalmTracking({ container, onTargetFound, onTargetLos
     video.style.transform = mode === 'user' ? 'scaleX(-1)' : 'none';
     video.srcObject = stream;
 
-    await new Promise((resolve) => {
-      video.onloadedmetadata = () => resolve();
-    });
+    if (video.readyState < 1) {
+      await new Promise((resolve) => {
+        video.addEventListener('loadedmetadata', resolve, { once: true });
+      });
+    }
     await video.play();
     resize();
   }
 
-  const vision = await FilesetResolver.forVisionTasks(WASM_BASE_URL);
-  let handLandmarker;
   try {
-    handLandmarker = await HandLandmarker.createFromOptions(vision, {
-      baseOptions: { modelAssetPath: HAND_MODEL_URL, delegate: 'GPU' },
-      runningMode: 'VIDEO',
-      numHands: 1,
-      minHandDetectionConfidence: 0.5,
-      minHandPresenceConfidence: 0.5,
-      minTrackingConfidence: 0.5,
-    });
-  } catch {
-    handLandmarker = await HandLandmarker.createFromOptions(vision, {
-      baseOptions: { modelAssetPath: HAND_MODEL_URL, delegate: 'CPU' },
-      runningMode: 'VIDEO',
-      numHands: 1,
-      minHandDetectionConfidence: 0.5,
-      minHandPresenceConfidence: 0.5,
-      minTrackingConfidence: 0.5,
-    });
+    await startCamera(facingMode);
+  } catch (err) {
+    active = false;
+    window.removeEventListener('resize', resize);
+    content.dispose();
+    renderer.dispose();
+    container.innerHTML = '';
+    throw err;
   }
 
-  if (!active) {
-    handLandmarker.close();
-    return { switchCamera: async () => {}, stop: () => {} };
-  }
-
-  await startCamera(facingMode);
+  onCameraReady?.();
 
   const clock = new Clock();
   const smoothedPos = new Vector3(0, 0, -2);
@@ -159,7 +190,7 @@ export async function launchPalmTracking({ container, onTargetFound, onTargetLos
 
     const elapsed = clock.getElapsedTime();
 
-    if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    if (handLandmarker && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
       lastVideoTime = video.currentTime;
       const result = handLandmarker.detectForVideo(video, performance.now());
       const landmarks = result.landmarks?.[0];
@@ -220,6 +251,22 @@ export async function launchPalmTracking({ container, onTargetFound, onTargetLos
 
   frameLoop();
 
+  createHandLandmarker()
+    .then((landmarker) => {
+      if (!active) {
+        landmarker.close();
+        return;
+      }
+      handLandmarker = landmarker;
+      onModelReady?.();
+    })
+    .catch((err) => {
+      console.error('Failed to load HandLandmarker:', err);
+      if (active) {
+        onModelError?.(err);
+      }
+    });
+
   return {
     async switchCamera() {
       if (!active) return;
@@ -237,7 +284,10 @@ export async function launchPalmTracking({ container, onTargetFound, onTargetLos
         stream.getTracks().forEach((track) => track.stop());
         stream = null;
       }
-      handLandmarker.close();
+      if (handLandmarker) {
+        handLandmarker.close();
+        handLandmarker = null;
+      }
       content.dispose();
       renderer.dispose();
       container.innerHTML = '';
